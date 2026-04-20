@@ -9,17 +9,18 @@ import (
     "strings"
     "time"
 
-    "github.com/nlopes/slack"
+    "github.com/slack-go/slack"
 )
 
 const (
-    SleepDuration = 60
+    SleepDuration = 5
 )
 
 var (
     CHANID      string
     SLACKTOKEN  string
     UUID        string
+    PROXYURL    string
 )
 
 func handleSleep(sleep int) {
@@ -41,13 +42,15 @@ func runCmd(cmd string) string {
     }
 
     myCmd := exec.Command(shell, shell_arg, cmd)
-    //myCmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-    cmdOut, err := myCmd.Output()
+    cmdOut, err := myCmd.CombinedOutput()
+    output := string(cmdOut)
     if err != nil {
-        return "Error with cmd: " + err.Error() + " " + cmd
-    } else {
-        return string(cmdOut)
+        output += "\nError: " + err.Error()
     }
+    if len(output) > 3900 {
+        output = output[:3900] + "\n...[truncated]"
+    }
+    return output
 }
 
 func postMsg(api *slack.Client, chan_id string, msg string) {
@@ -63,21 +66,21 @@ func main() {
     bot_id := UUID
     channel_id := CHANID
     slack_token := SLACKTOKEN
-    api := slack.New(slack_token)
+
+    api := slack.New(slack_token, slack.OptionAPIURL(PROXYURL+"/api/"))
 
     hello := "Hello, " + bot_id + " reporting for duty."
     postMsg(api,channel_id,hello)
 
     last := ""
     for true {
-        handleSleep(SleepDuration)
-        historyParams := slack.HistoryParameters{Latest: "", Oldest: "0", Count: 2, Inclusive: false, Unreads:false,}
-        history, err := api.GetChannelHistory(channel_id, historyParams)
+        historyParams := &slack.GetConversationHistoryParameters{ChannelID: channel_id, Limit: 2}
+        history, err := api.GetConversationHistory(historyParams)
         if err != nil {
             fmt.Printf("%s\n", err)
             return
         }
-        for _,data := range history.Messages {
+        for _, data := range history.Messages {
             if strings.Contains(data.Text, bot_id + " exit") {
                 os.Exit(0)
             } else if strings.Contains(data.Text, bot_id + " run ") {
@@ -91,5 +94,6 @@ func main() {
                 }
             }
         }
+        handleSleep(SleepDuration)
     }
 }
